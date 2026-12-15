@@ -1,82 +1,157 @@
-import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod/v4";
 
 export const runtime = "nodejs";
-const Input = z.object({
-  filename: z.string().min(1).max(180),
-  mimeType: z.enum(["image/jpeg","image/png","image/webp","image/gif"]),
-  base64: z.string().min(8),
-  brand: z.enum(["sourceyard","works","fennark"]).default("fennark"),
-  platform: z.enum(["linkedin","instagram","x","general"]).default("general"),
-});
-const SECRET = () => process.env.MEDIA_MCP_SECRET || "";
-const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
+export const dynamic = "force-dynamic";
 
-async function upload(args: z.infer<typeof Input>) {
+const MAX_BYTES = 7 * 1024 * 1024;
+const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+
+async function uploadImage(input: {
+  filename: string;
+  mimeType: (typeof allowedTypes)[number];
+  base64: string;
+  brand: "sourceyard" | "works" | "fennark";
+  platform: "linkedin" | "instagram" | "x" | "general";
+}) {
   const token = process.env.GITHUB_TOKEN;
-  if (!token) throw new Error("Server is missing GITHUB_TOKEN.");
+  if (!token) throw new Error("Server configuration is incomplete: GITHUB_TOKEN is missing.");
+
   const owner = process.env.GITHUB_OWNER || "rutujdhodapkar";
   const repo = process.env.GITHUB_REPO || "Storage";
   const branch = process.env.GITHUB_BRANCH || "main";
-  const max = 7 * 1024 * 1024;
-  const bytes = Buffer.from(args.base64, "base64");
-  if (!bytes.length || bytes.length > max) throw new Error("Image must be between 1 byte and 7 MB.");
-  const sig = args.mimeType === "image/jpeg" ? bytes[0]===255&&bytes[1]===216&&bytes[2]===255 :
-    args.mimeType === "image/png" ? bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) :
-    args.mimeType === "image/webp" ? bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP" :
-    ["GIF87a","GIF89a"].includes(bytes.toString("ascii",0,6));
-  if (!sig) throw new Error("File signature does not match mimeType.");
-  const clean = (v:string) => v.toLowerCase().replace(/[^a-z0-9_-]/g,"-").replace(/-+/g,"-").slice(0,32)||"general";
-  const ext = { "image/jpeg":"jpg", "image/png":"png", "image/webp":"webp", "image/gif":"gif" }[args.mimeType];
-  const stem = args.filename.replace(/\.[^.]+$/,"").toLowerCase().replace(/[^a-z0-9_-]/g,"-").slice(0,60)||"asset";
-  const filename = `${stem}-${Date.now()}.${ext}`;
-  const path = `${clean(args.brand)}/${clean(args.platform)}/${filename}`;
+  const bytes = Buffer.from(input.base64.replace(/^data:[^,]+,/, ""), "base64");
+  if (!bytes.length || bytes.length > MAX_BYTES) throw new Error("Image must be between 1 byte and 7 MB.");
+
+  const signatures: Record<string, boolean> = {
+    "image/jpeg": bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+    "image/png": bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])),
+    "image/webp": bytes.length > 12 && bytes.toString("ascii",0,4) === "RIFF" && bytes.toString("ascii",8,12) === "WEBP",
+    "image/gif": bytes.length > 6 && ["GIF87a","GIF89a"].includes(bytes.toString("ascii",0,6))
+  };
+  if (!signatures[input.mimeType]) throw new Error("The file signature does not match the declared image type.");
+
+  const safe = (value: string) => value.toLowerCase().replace(/[^a-z0-9_-]/g,"-").replace(/-+/g,"-").slice(0,48) || "asset";
+  const ext = { "image/jpeg":"jpg", "image/png":"png", "image/webp":"webp", "image/gif":"gif" }[input.mimeType];
+  const filename = safe(input.filename.replace(/\.[^.]+$/, "")) + "-" + Date.now() + "." + ext;
+  const path = `${input.brand}/${input.platform}/${filename}`;
+
   const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
-    method:"PUT", headers:{Authorization:`Bearer ${token}`,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"},
-    body:JSON.stringify({message:`media: add ${path}`,content:bytes.toString("base64"),branch}),cache:"no-store"
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ message: `media: add ${path}`, content: bytes.toString("base64"), branch }),
+    cache: "no-store"
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "GitHub upload failed.");
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.message || `GitHub upload failed (${response.status}).`);
+
   const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`;
-  const check = await fetch(rawUrl,{method:"HEAD",cache:"no-store"});
-  const contentType = check.headers.get("content-type") || "";
-  if (!check.ok || !contentType.startsWith("image/")) throw new Error("Committed, but RAW URL did not pass image verification. Ensure the repo is public.");
-  return {filename,path,rawUrl,contentType,size:bytes.length,commit:data.commit?.sha};
-}
-
-function json(id: unknown, result: unknown) { return NextResponse.json({jsonrpc:"2.0",id,result}, {headers}); }
-function error(id: unknown, code: number, message: string) { return NextResponse.json({jsonrpc:"2.0",id,error:{code,message}}, {headers}); }
-
-export async function POST(req: NextRequest) {
-  const auth = req.headers.get("authorization") || "";
-  if (!SECRET() || auth !== "Bearer " + SECRET()) return error(null,-32001,"Unauthorized");
-  let body: any;
-  try { body = await req.json(); } catch { return error(null,-32700,"Invalid JSON"); }
-  const id = body?.id ?? null;
-  if (body?.jsonrpc !== "2.0" || typeof body?.method !== "string") return error(id,-32600,"Invalid request");
-  if (body.method === "initialize") return json(id,{protocolVersion:"2025-03-26",capabilities:{tools:{}},serverInfo:{name:"fennark-media",version:"1.0.0"}});
-  if (body.method === "notifications/initialized" || body.method === "notifications/cancelled") return new NextResponse(null,{status:202});
-  if (body.method === "ping") return json(id,{});
-  if (body.method === "tools/list") return json(id,{tools:[
-    {name:"upload_image_to_github",description:"Upload an image to the Fennark GitHub media repository and return a verified public GitHub RAW URL. Supply the complete base64-encoded image bytes, not a data URL.",inputSchema:{type:"object",properties:{filename:{type:"string"},mimeType:{type:"string",enum:["image/jpeg","image/png","image/webp","image/gif"]},base64:{type:"string"},brand:{type:"string",enum:["sourceyard","works","fennark"]},platform:{type:"string",enum:["linkedin","instagram","x","general"]}},required:["filename","mimeType","base64"]}},
-    {name:"get_media_config",description:"Return non-secret media storage configuration and upload limits.",inputSchema:{type:"object",properties:{}}}
-  ]});
-  if (body.method === "tools/call") {
-    const name = body.params?.name;
-    const args = body.params?.arguments || {};
-    try {
-      if (name === "get_media_config") return json(id,{content:[{type:"text",text:JSON.stringify({owner:process.env.GITHUB_OWNER||"rutujdhodapkar",repository:process.env.GITHUB_REPO||"Storage",branch:process.env.GITHUB_BRANCH||"main",maxUploadBytes:7*1024*1024,acceptedTypes:["image/jpeg","image/png","image/webp","image/gif"]})}]});
-      if (name === "upload_image_to_github") {
-        const parsed = Input.parse(args);
-        const result = await upload(parsed);
-        return json(id,{content:[{type:"text",text:JSON.stringify(result)}],structuredContent:result,isError:false});
-      }
-      return error(id,-32602,"Unknown tool.");
-    } catch (e) { return json(id,{content:[{type:"text",text:e instanceof Error?e.message:"Tool failed"}],isError:true}); }
+  const verify = await fetch(rawUrl, { method: "HEAD", cache: "no-store" });
+  const contentType = verify.headers.get("content-type") || "";
+  if (!verify.ok || !contentType.startsWith("image/")) {
+    throw new Error("The commit succeeded, but the public RAW URL could not be verified. Confirm the Storage repository is public.");
   }
-  return error(id,-32601,"Method not found");
+  return { filename, path, rawUrl, contentType, size: bytes.length, commit: result.commit?.sha };
 }
 
-export async function GET() {
-  return NextResponse.json({name:"Fennark Media MCP",endpoint:"/api/mcp",transport:"Streamable HTTP (JSON)",authentication:"Bearer token required",tools:["upload_image_to_github","get_media_config"]});
+const handler = createMcpHandler(() => {
+  const server = new McpServer({ name: "fennark-media", version: "1.1.0" });
+
+  server.registerTool(
+    "upload_image_to_github",
+    {
+      title: "Upload image to Fennark Media",
+      description: "Upload an image to the configured GitHub Storage repository. Returns a verified public GitHub RAW URL. Provide base64-encoded image bytes, not a local file path.",
+      inputSchema: {
+        filename: z.string().min(1).max(180),
+        mimeType: z.enum(allowedTypes),
+        base64: z.string().min(12),
+        brand: z.enum(["sourceyard","works","fennark"]).default("fennark"),
+        platform: z.enum(["linkedin","instagram","x","general"]).default("general")
+      }
+    },
+    async (input) => {
+      try {
+        const result = await uploadImage(input);
+        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result };
+      } catch (error) {
+        return { content: [{ type: "text", text: error instanceof Error ? error.message : "Upload failed." }], isError: true };
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_media_config",
+    {
+      title: "Get media configuration",
+      description: "Return non-secret information about the media repository, supported image formats, and upload limits.",
+      inputSchema: {}
+    },
+    async () => {
+      const config = {
+        owner: process.env.GITHUB_OWNER || "rutujdhodapkar",
+        repository: process.env.GITHUB_REPO || "Storage",
+        branch: process.env.GITHUB_BRANCH || "main",
+        maxUploadBytes: MAX_BYTES,
+        acceptedTypes: allowedTypes
+      };
+      return { content: [{ type: "text", text: JSON.stringify(config, null, 2) }], structuredContent: config };
+    }
+  );
+
+  server.registerTool(
+    "list_media",
+    {
+      title: "List media assets",
+      description: "List image files in a brand/channel folder in the configured GitHub Storage repository.",
+      inputSchema: {
+        brand: z.enum(["sourceyard","works","fennark"]),
+        platform: z.enum(["linkedin","instagram","x","general"]).default("general")
+      }
+    },
+    async ({ brand, platform }) => {
+      const token = process.env.GITHUB_TOKEN;
+      if (!token) return { content: [{ type: "text", text: "Server configuration is incomplete: GITHUB_TOKEN is missing." }], isError: true };
+      const owner = process.env.GITHUB_OWNER || "rutujdhodapkar";
+      const repo = process.env.GITHUB_REPO || "Storage";
+      const branch = process.env.GITHUB_BRANCH || "main";
+      const path = `${brand}/${platform}`;
+      const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+        cache: "no-store"
+      });
+      if (response.status === 404) return { content: [{ type: "text", text: "No files found in this folder yet." }] };
+      const data = await response.json();
+      if (!response.ok) return { content: [{ type: "text", text: data.message || "GitHub listing failed." }], isError: true };
+      const files = Array.isArray(data) ? data.filter((item: any) => item.type === "file").map((item: any) => ({
+        name: item.name, path: item.path, size: item.size,
+        rawUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${item.path}`
+      })) : [];
+      return { content: [{ type: "text", text: JSON.stringify(files, null, 2) }], structuredContent: { files } };
+    }
+  );
+
+  return server;
+}, {
+  route: "/api/mcp",
+  corsOptions: {
+    origin: "*",
+    methods: ["GET","POST","DELETE","OPTIONS"],
+    allowedHeaders: ["Content-Type","Mcp-Session-Id","Mcp-Protocol-Version","Last-Event-ID"],
+    exposedHeaders: ["Mcp-Session-Id"]
+  }
+});
+
+export { handler as GET, handler as POST, handler as DELETE };
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type,Mcp-Session-Id,Mcp-Protocol-Version,Last-Event-ID"
+  }});
 }
