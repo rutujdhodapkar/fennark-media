@@ -18,7 +18,7 @@ A remote MCP server for managing image assets in the Fennark GitHub Storage repo
 | `GITHUB_BRANCH` | No | Defaults to `main` |
 | `MCP_BEARER_TOKEN` | Yes | Random bearer credential used by the MCP client |
 
-Keep all credentials in encrypted Vercel environment variables. Never commit them or send them in tool arguments. Redeploy after changing environment variables.
+Keep `GITHUB_TOKEN` in encrypted Vercel environment variables. Never commit it or send it in tool arguments. Redeploy after changing environment variables.
 
 ## MCP connection
 
@@ -26,7 +26,7 @@ Endpoint: `https://media.fennark.xyz/api/mcp`
 
 Transport: MCP Streamable HTTP (official SDK v2).
 
-Authentication: HTTP Bearer token. The token is checked at the route boundary; the GitHub token remains server-side.
+Authentication: **None**. This is a public MCP endpoint. The GitHub token remains server-side.
 
 ### Tools
 - `upload_image_to_github`: upload JPEG, PNG, WEBP, or GIF (max 7 MB); returns a verified public RAW URL.
