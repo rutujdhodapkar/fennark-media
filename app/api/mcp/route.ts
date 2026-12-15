@@ -1,4 +1,5 @@
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "mcp-handler";
 import * as z from "zod/v4";
 
 export const runtime = "nodejs";
@@ -59,8 +60,7 @@ async function uploadImage(input: {
   return { filename, path, rawUrl, contentType, size: bytes.length, commit: result.commit?.sha };
 }
 
-const handler = createMcpHandler(() => {
-  const server = new McpServer({ name: "fennark-media", version: "1.1.0" });
+const handler = createMcpHandler((server) => {
 
   server.registerTool(
     "upload_image_to_github",
@@ -136,22 +136,18 @@ const handler = createMcpHandler(() => {
     }
   );
 
-  return server;
-}, {
-  route: "/api/mcp",
-  corsOptions: {
-    origin: "*",
-    methods: ["GET","POST","DELETE","OPTIONS"],
-    allowedHeaders: ["Content-Type","Mcp-Session-Id","Mcp-Protocol-Version","Last-Event-ID"],
-    exposedHeaders: ["Mcp-Session-Id"]
-  }
 });
 
-export { handler as GET, handler as POST, handler as DELETE };
-export async function OPTIONS() {
-  return new Response(null, { status: 204, headers: {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type,Mcp-Session-Id,Mcp-Protocol-Version,Last-Event-ID"
-  }});
+async function authorized(request: Request) {
+  const expected = process.env.MCP_BEARER_TOKEN;
+  if (!expected) return new Response("MCP_BEARER_TOKEN is not configured.", { status: 503 });
+  if (request.headers.get("authorization") !== `Bearer ${expected}`) {
+    return new Response("Unauthorized", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+  }
+  return handler.fetch(request);
 }
+
+export const GET = authorized;
+export const POST = authorized;
+export const DELETE = authorized;
+export async function OPTIONS() { return new Response(null, { status: 204 }); }
