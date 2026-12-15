@@ -7,7 +7,7 @@ const tools = [
 ];
 
 export default function Home() {
-  const endpoint = "https://fennark-media.vercel.app/api/mcp";
+  const endpoint = "https://media.fennark.xyz/api/mcp";
   return <main className="shell">
     <header className="topbar">
       <a className="wordmark" href="#"><span className="brand-mark small">F<span>/</span>M</span><span>FENNARK <b>MEDIA</b></span></a>
