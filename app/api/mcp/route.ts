@@ -136,6 +136,7 @@ const handler = createMcpHandler(() => {
     }
   );
 
+  return server;
 });
 
 async function authorized(request: Request) {
