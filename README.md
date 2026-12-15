@@ -1,53 +1,47 @@
 # Fennark Media
 
-A private upload dashboard and MCP endpoint for publishing verified image assets to GitHub RAW URLs.
+A remote MCP server for managing image assets in the Fennark GitHub Storage repository.
 
-## Stack
+## Runtime
 - Next.js App Router on Vercel
-- GitHub Contents API for binary commits
-- Stateless MCP-compatible HTTP endpoint at `/api/mcp`
-- Browser dashboard with session-only access key
+- Official Model Context Protocol TypeScript SDK v2
+- MCP Streamable HTTP endpoint at `/api/mcp`
+- GitHub Contents API for image commits and listing
 
-## Environment variables
+## Vercel environment variables
 
-Configure these in Vercel → Project → Settings → Environment Variables:
-
-| Variable | Required | Description |
+| Variable | Required | Purpose |
 |---|---:|---|
-| `GITHUB_TOKEN` | Yes | Fine-grained PAT with Contents: Read and write access to the target repository |
-| `GITHUB_OWNER` | Yes | GitHub owner (default: `rutujdhodapkar`) |
-| `GITHUB_REPO` | Yes | Media repository (default: `Storage`) |
-| `GITHUB_BRANCH` | Yes | Target branch (default: `main`) |
-| `MEDIA_MCP_SECRET` | Yes | Long random secret used by dashboard and MCP clients |
+| `GITHUB_TOKEN` | Yes | Fine-grained PAT with Contents: Read and write on only `rutujdhodapkar/Storage` |
+| `GITHUB_OWNER` | No | Defaults to `rutujdhodapkar` |
+| `GITHUB_REPO` | No | Defaults to `Storage` |
+| `GITHUB_BRANCH` | No | Defaults to `main` |
+| `MCP_BEARER_TOKEN` | Yes | Random bearer credential used by the MCP client |
 
-**Never commit secrets or paste them into source files.** Set them as encrypted Vercel environment variables. After changing variables, redeploy.
+Keep all credentials in encrypted Vercel environment variables. Never commit them or send them in tool arguments. Redeploy after changing environment variables.
 
-## Target repository layout
+## MCP connection
+
+Endpoint: `https://fennark-media.vercel.app/api/mcp`
+
+Transport: MCP Streamable HTTP (official SDK v2).
+
+Authentication: HTTP Bearer token. The token is checked at the route boundary; the GitHub token remains server-side.
+
+### Tools
+- `upload_image_to_github`: upload JPEG, PNG, WEBP, or GIF (max 7 MB); returns a verified public RAW URL.
+- `list_media`: list images in a brand/channel folder.
+- `get_media_config`: return non-secret repository settings and upload limits.
+
+The upload tool accepts base64-encoded bytes, not a local file path. Public RAW URL verification requires the Storage repository to be public.
+
+## Repository layout
 ```
 Storage/
   sourceyard/{linkedin,instagram,x,general}/
   works/{linkedin,instagram,x,general}/
   fennark/{linkedin,instagram,x,general}/
 ```
-
-## Upload rules
-- JPEG, PNG, WEBP, GIF; max 7 MB
-- Validates file signatures, not only filename extensions
-- Unique timestamped names prevent accidental overwrites
-- Uploads actual binary bytes through GitHub's Contents API
-- Verifies the resulting RAW URL returns HTTP 200 and an image content-type
-- Target repository must be public for unauthenticated RAW URLs
-
-## MCP
-Endpoint: `https://YOUR-VERCEL-DOMAIN/api/mcp`
-
-Authentication: `Authorization: Bearer YOUR_MEDIA_MCP_SECRET`
-
-Tools:
-- `upload_image_to_github`: accepts filename, mimeType, base64, brand, platform; returns a verified RAW URL
-- `get_media_config`: returns non-secret storage settings
-
-The MCP upload tool expects base64 image bytes, not a local file path or data URL.
 
 ## Local development
 ```bash
