@@ -1,5 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/server";
-import { createMcpHandler } from "mcp-handler";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
 export const runtime = "nodejs";
@@ -60,7 +59,8 @@ async function uploadImage(input: {
   return { filename, path, rawUrl, contentType, size: bytes.length, commit: result.commit?.sha };
 }
 
-const handler = createMcpHandler((server) => {
+const handler = createMcpHandler(() => {
+  const server = new McpServer({ name: "fennark-media", version: "1.1.0" });
 
   server.registerTool(
     "upload_image_to_github",
