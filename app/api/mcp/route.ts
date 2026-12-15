@@ -90,9 +90,9 @@ const handler = createMcpHandler(() => {
     {
       title: "Get media configuration",
       description: "Return non-secret information about the media repository, supported image formats, and upload limits.",
-      inputSchema: {}
+      inputSchema: z.object({})
     },
-    async () => {
+    async (_args: Record<string, never>) => {
       const config = {
         owner: process.env.GITHUB_OWNER || "rutujdhodapkar",
         repository: process.env.GITHUB_REPO || "Storage",
@@ -100,7 +100,7 @@ const handler = createMcpHandler(() => {
         maxUploadBytes: MAX_BYTES,
         acceptedTypes: allowedTypes
       };
-      return { content: [{ type: "text", text: JSON.stringify(config, null, 2) }], structuredContent: config };
+      return { content: [{ type: "text" as const, text: JSON.stringify(config, null, 2) }], structuredContent: config };
     }
   );
 
