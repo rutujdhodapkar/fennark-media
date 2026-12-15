@@ -175,6 +175,42 @@ async function uploadImage(input: {
   };
 }
 
+
+async function uploadImageFromUrl(input: {
+  imageUrl: string;
+  filename: string;
+  brand: "sourceyard" | "works" | "fennark";
+  platform: "linkedin" | "instagram" | "x" | "general";
+}) {
+  const url = new URL(input.imageUrl);
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("Image URL must be a public HTTPS URL without embedded credentials.");
+  }
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1" ||
+      /^10\\./.test(host) || /^192\\.168\\./.test(host) || /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(host)) {
+    throw new Error("Private or local image URLs are not allowed.");
+  }
+  const response = await fetch(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`Could not fetch source image (${response.status}).`);
+  const mimeType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() as ImageMime;
+  if (!allowedTypes.includes(mimeType)) throw new Error(`Unsupported source image MIME type: ${mimeType || "missing"}.`);
+  const declaredLength = Number(response.headers.get("content-length") || 0);
+  if (declaredLength > MAX_BYTES) throw new Error("Source image exceeds the 7 MB upload limit.");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_BYTES) throw new Error("Fetched image is empty or exceeds the 7 MB upload limit.");
+  // This is the missing conversion step: fetch real image bytes, encode them
+  // to Base64 server-side, then run the exact same strict upload pipeline.
+  const base64 = bytes.toString("base64");
+  return uploadImage({
+    filename: input.filename,
+    mimeType,
+    base64,
+    brand: input.brand,
+    platform: input.platform
+  });
+}
+
 const handler = createMcpHandler(() => {
   const server = new McpServer({ name: "fennark-media", version: "1.3.0" });
 
@@ -197,6 +233,29 @@ const handler = createMcpHandler(() => {
         return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result };
       } catch (error) {
         return { content: [{ type: "text", text: error instanceof Error ? error.message : "Upload failed." }], isError: true };
+      }
+    }
+  );
+
+
+  server.registerTool(
+    "upload_image_from_url",
+    {
+      title: "Fetch, Base64-encode, validate and upload image",
+      description: "Accept a publicly accessible HTTPS image URL, fetch the actual binary image, convert those bytes to Base64 inside Fennark Media, then run the same image validation, GitHub SHA-256 verification and Buffer import pipeline. Use this when the generated image is hosted at a public HTTPS URL; do not pass a local filesystem path.",
+      inputSchema: {
+        imageUrl: z.string().url(),
+        filename: z.string().min(1).max(180),
+        brand: z.enum(["sourceyard", "works", "fennark"]).default("fennark"),
+        platform: z.enum(["linkedin", "instagram", "x", "general"]).default("general")
+      }
+    },
+    async (input) => {
+      try {
+        const result = await uploadImageFromUrl(input);
+        return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: result };
+      } catch (error) {
+        return { content: [{ type: "text", text: error instanceof Error ? error.message : "URL image upload failed." }], isError: true };
       }
     }
   );
