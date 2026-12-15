@@ -22,7 +22,7 @@ Keep all credentials in encrypted Vercel environment variables. Never commit the
 
 ## MCP connection
 
-Endpoint: `https://fennark-media.vercel.app/api/mcp`
+Endpoint: `https://media.fennark.xyz/api/mcp`
 
 Transport: MCP Streamable HTTP (official SDK v2).
 
