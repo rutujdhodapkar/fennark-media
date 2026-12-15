@@ -139,16 +139,8 @@ const handler = createMcpHandler(() => {
   return server;
 });
 
-async function authorized(request: Request) {
-  const expected = process.env.MCP_BEARER_TOKEN;
-  if (!expected) return new Response("MCP_BEARER_TOKEN is not configured.", { status: 503 });
-  if (request.headers.get("authorization") !== `Bearer ${expected}`) {
-    return new Response("Unauthorized", { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
-  }
-  return handler.fetch(request);
-}
-
-export const GET = authorized;
-export const POST = authorized;
-export const DELETE = authorized;
+// Public MCP endpoint: no bearer token or OAuth challenge.
+export const GET = (request: Request) => handler.fetch(request);
+export const POST = (request: Request) => handler.fetch(request);
+export const DELETE = (request: Request) => handler.fetch(request);
 export async function OPTIONS() { return new Response(null, { status: 204 }); }
