@@ -15,7 +15,10 @@ async function uploadImage(input: {
   platform: "linkedin" | "instagram" | "x" | "general";
 }) {
   const token = process.env.GITHUB_TOKEN;
+  const bufferToken = process.env.BUFFER_API_KEY;
+  const bufferOrganizationId = process.env.BUFFER_ORGANIZATION_ID || "6a51e594d95010c269bb8620";
   if (!token) throw new Error("Server configuration is incomplete: GITHUB_TOKEN is missing.");
+  if (!bufferToken) throw new Error("Server configuration is incomplete: BUFFER_API_KEY is missing.");
 
   const owner = process.env.GITHUB_OWNER || "rutujdhodapkar";
   const repo = process.env.GITHUB_REPO || "Storage";
@@ -56,17 +59,45 @@ async function uploadImage(input: {
   if (!verify.ok || !contentType.startsWith("image/")) {
     throw new Error("The commit succeeded, but the public RAW URL could not be verified. Confirm the Storage repository is public.");
   }
-  return { filename, path, rawUrl, contentType, size: bytes.length, commit: result.commit?.sha };
+  const bufferResponse = await fetch("https://uploads.buffer.com/uploads/url", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bufferToken}`,
+      "Content-Type": "application/json",
+      Prefer: "wait=30"
+    },
+    body: JSON.stringify({
+      url: rawUrl,
+      metadata: { name: filename, organizationId: bufferOrganizationId }
+    }),
+    cache: "no-store"
+  });
+  const bufferText = await bufferResponse.text();
+  let bufferAsset: any;
+  try { bufferAsset = bufferText ? JSON.parse(bufferText) : {}; }
+  catch { bufferAsset = { message: bufferText }; }
+  if (!bufferResponse.ok) {
+    const reason = bufferAsset.error || bufferAsset.message || bufferText || `HTTP ${bufferResponse.status}`;
+    throw new Error(`GitHub upload succeeded (${rawUrl}), but Buffer upload failed: ${reason}`);
+  }
+  if (!bufferAsset.id) throw new Error(`GitHub upload succeeded (${rawUrl}), but Buffer returned no asset ID.`);
+  return {
+    filename, path, rawUrl, contentType, size: bytes.length, commit: result.commit?.sha,
+    bufferAssetId: bufferAsset.id,
+    bufferAssetStatus: bufferAsset.status || (bufferResponse.status === 202 ? "processing" : "ready"),
+    bufferAssetType: bufferAsset.type || "image",
+    bufferOrganizationId
+  };
 }
 
 const handler = createMcpHandler(() => {
-  const server = new McpServer({ name: "fennark-media", version: "1.1.0" });
+  const server = new McpServer({ name: "fennark-media", version: "1.2.0" });
 
   server.registerTool(
     "upload_image_to_github",
     {
-      title: "Upload image to Fennark Media",
-      description: "Upload an image to the configured GitHub Storage repository. Returns a verified public GitHub RAW URL. Provide base64-encoded image bytes, not a local file path.",
+      title: "Upload image to Fennark Media and Buffer",
+      description: "Store the image in GitHub Storage, verify its public RAW URL, then import it into Buffer and return the Buffer asset ID. Requires BUFFER_API_KEY with assets:write scope. Provide base64-encoded image bytes, not a local file path.",
       inputSchema: {
         filename: z.string().min(1).max(180),
         mimeType: z.enum(allowedTypes),
@@ -98,7 +129,9 @@ const handler = createMcpHandler(() => {
         repository: process.env.GITHUB_REPO || "Storage",
         branch: process.env.GITHUB_BRANCH || "main",
         maxUploadBytes: MAX_BYTES,
-        acceptedTypes: allowedTypes
+        acceptedTypes: allowedTypes,
+        bufferConfigured: Boolean(process.env.BUFFER_API_KEY),
+        bufferOrganizationId: process.env.BUFFER_ORGANIZATION_ID || "6a51e594d95010c269bb8620"
       };
       return { content: [{ type: "text" as const, text: JSON.stringify(config, null, 2) }], structuredContent: config };
     }
