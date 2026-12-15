@@ -14,14 +14,14 @@ export default function Home() {
       <span className="live-dot">MCP SERVER</span>
     </header>
     <section className="hero">
-      <div><p className="eyebrow">FENNARK SYSTEMS / MEDIA INFRASTRUCTURE</p><h1>Media, <em>connected.</em></h1><p className="hero-copy">A remote Model Context Protocol server for managing Fennark media assets. Connect it to ChatGPT or another MCP client and let the tools handle uploads, verification, and asset discovery.</p></div>
+      <div><p className="eyebrow">FENNARK SYSTEMS / MEDIA INFRASTRUCTURE</p><h1>Media, <em>connected.</em></h1><p className="hero-copy">A public remote Model Context Protocol server for managing Fennark media assets. Connect any compatible MCP client without an API key or bearer token.</p></div>
       <div className="hero-stamp"><Wrench size={22}/><strong> MCP </strong><span>STREAMABLE<br/>HTTP</span></div>
     </section>
     <section className="panel" style={{padding:28,marginBottom:24}}>
       <p className="eyebrow">CONNECTION ENDPOINT</p>
       <h2 style={{marginBottom:12}}>Add this MCP server</h2>
       <div className="url-box"><code>{endpoint}</code><button onClick={undefined} aria-label="MCP endpoint">↗</button></div>
-      <p className="verified-note"><ShieldCheck size={15}/> Authenticated endpoint. The GitHub token stays server-side and is never sent to the MCP client.</p>
+      <p className="verified-note"><ShieldCheck size={15}/> Public endpoint · No authentication. GitHub credentials stay server-side.</p>
     </section>
     <section className="panel" style={{padding:28}}>
       <p className="eyebrow">AVAILABLE TOOLS / 03</p><h2 style={{marginBottom:20}}>What this server can do</h2>
